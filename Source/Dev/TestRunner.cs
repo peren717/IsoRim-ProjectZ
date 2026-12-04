@@ -309,6 +309,10 @@ namespace ProjectZ.Dev
     //                                   shrinkgrid: grids made while a map is shrunk for generation (a VGE gravship start's
     //                                   pipe nets); one case per launch: -projectzsgcase=gen|t1|t2|t5, optional
     //                                   -projectzscenario=<ScenarioDef> -projectzgravship=<StartingGravshipDef> (TestShrinkGrid)
+    //                                   animalarea: the wild animals a map wants and gets (the game's spawner on real ticks for
+    //                                   10 days) are those of the ground; one launch per floor count, -projectzfloors=1, 2, 4
+    //                                   -projectzseed=7 (-projectzfailpatch=WildAnimalArea_Patch: its miss leaves the ground
+    //                                   finders applied) (TestAnimalArea)
     //   -projectzfloors=N  floors of the world created in this run (overrides the setting, the page's default)
     //   (mode beamaim: a long seeded fight of beam-graser users on one floor and between floors, the beam's aim read on
     //   the render workers; -projectzfloors=3 -projectzseed=7; TestBeamAim)
@@ -1255,6 +1259,11 @@ namespace ProjectZ.Dev
                 StepWarmupAim(map);
                 return;
             }
+            if (stage.StartsWith("aw_"))
+            {
+                StepAnimalArea(map);
+                return;
+            }
             if (stage.StartsWith("e_"))
             {
                 StepSpace(map);
@@ -1652,7 +1661,7 @@ namespace ProjectZ.Dev
 
                 // ---- main / gen
                 case "gencheck":
-                    if (!((mode == "locustjump" || mode == "powerfloors1" || mode == "stairapi" || mode == "floorplan" || mode == "smartcon" || mode == "warmupaim") && FloorsOverride == 1))   // (locustjump, powerfloors1, stairapi, floorplan, smartcon, warmupaim without floors: no annex to check)
+                    if (!((mode == "locustjump" || mode == "powerfloors1" || mode == "stairapi" || mode == "floorplan" || mode == "smartcon" || mode == "warmupaim" || mode == "animalarea") && FloorsOverride == 1))   // (locustjump, powerfloors1, stairapi, floorplan, smartcon, warmupaim, animalarea without floors: no annex to check)
                     {
                         GenCheck(map, "after generation");
                         FogLidCheck("after generation");
@@ -1818,6 +1827,10 @@ namespace ProjectZ.Dev
                     else if (mode == "warmupaim")
                     {
                         stage = "wa_setup";
+                    }
+                    else if (mode == "animalarea")
+                    {
+                        stage = "aw_setup";
                     }
                     else if (mode == "staircolour")
                     {

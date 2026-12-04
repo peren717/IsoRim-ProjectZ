@@ -399,15 +399,46 @@ namespace ProjectZ.Patches
                 {
                     with = nameof(GroundFinders.OppositeSpot);
                 }
-                if (with != null && !GroundFinders.Off)
+                if (with != null && GroundFinders.Redirect(ci, with))
                 {
-                    ci.opcode = OpCodes.Call;
-                    ci.operand = M(typeof(GroundFinders), with);
                     n++;
                 }
             }
             PerMethod[original.DeclaringType.Name + "." + original.Name] = n;
             return n > 0 || GroundFinders.Off ? null : "no map size, rect or finder call found";
+        }
+    }
+
+    // A count the game sizes by the whole map: map.Area -> the ground's area (GroundFinders.Area), with the finders' swap
+    // (GroundFinders.Redirect; -projectzfindersoff turns it off too). Its own class, so that a miss here (another mod's
+    // transpiler, a game update) undoes only this swap, never the ground finders (FailSoft undoes a failed class whole).
+    //   WildAnimalSpawner.DesiredTotalAnimalWeight: the wild animals a map wants (user decision 2026-12-04: as many with
+    //   floors as without). Everything that asks goes through this getter: AnimalEcosystemFull, so the spawner's tick and
+    //   GenStep_Animals (at generation the map is shrunk to the ground anyway: there the swap changes nothing).
+    [HarmonyPatch]
+    public static class WildAnimalArea_Patch
+    {
+        // Test only: the map.Area reads swapped in the getter.
+        public static int Swaps;
+
+        public static MethodBase TargetMethod() => AccessTools.PropertyGetter(typeof(WildAnimalSpawner), "DesiredTotalAnimalWeight");
+
+        public static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions, MethodBase original)
+        {
+            return FailSoft.Transpile(nameof(WildAnimalArea_Patch), original, instructions, code =>
+            {
+                MethodInfo area = AccessTools.PropertyGetter(typeof(Map), nameof(Map.Area));
+                int n = 0;
+                foreach (CodeInstruction ci in code)
+                {
+                    if (ci.Calls(area) && GroundFinders.Redirect(ci, nameof(GroundFinders.Area)))
+                    {
+                        n++;
+                    }
+                }
+                Swaps = n;
+                return n > 0 || GroundFinders.Off ? null : "no map area read found";
+            });
         }
     }
 
@@ -425,12 +456,24 @@ namespace ProjectZ.Patches
         }
     }
 
-    // The swaps (GroundFinders_Patch). Each is the vanilla call when the map has no floors.
+    // The swaps (GroundFinders_Patch, WildAnimalArea_Patch). Each is the vanilla call when the map has no floors.
     public static class GroundFinders
     {
         // Test only (-projectzfindersoff): the finders as vanilla (no swaps, no ground-only large structures), to show
         // the old behaviour.
         public static readonly bool Off = GenCommandLine.CommandLineArgPassed("projectzfindersoff");
+
+        // A transpiler's swap: the call 'ci' made a call to this class's method 'with' (same arguments). False with Off.
+        internal static bool Redirect(CodeInstruction ci, string with)
+        {
+            if (Off)
+            {
+                return false;
+            }
+            ci.opcode = OpCodes.Call;
+            ci.operand = AccessTools.Method(typeof(GroundFinders), with);
+            return true;
+        }
 
         public static IntVec3 Size(Map map)
         {
@@ -440,6 +483,16 @@ namespace ProjectZ.Patches
         }
 
         public static CellRect GroundRect(Map map) => ProjectZ.GroundRect(map);
+
+        // Test only: how often Area ran (still 0 after the spawner ticked = its getter was inlined into a caller unpatched).
+        public static int AreaCalls;
+
+        // map.Area: the ground's cells (the whole map's without floors).
+        public static int Area(Map map)
+        {
+            AreaCalls++;
+            return ProjectZ.GroundRect(map).Area;
+        }
 
         // (static stand-ins for the instance method: the rect comes by reference, as its 'this')
         public static CellRect ClipInsideGround(ref CellRect rect, Map map)
