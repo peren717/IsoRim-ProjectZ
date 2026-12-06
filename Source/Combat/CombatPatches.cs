@@ -630,9 +630,15 @@ namespace ProjectZ.Combat
         }
     }
 
-    // A shooter that can already hit its target on another floor from where it stands stays there. Otherwise a spot on its
-    // own floor within the range rule (CastSpots.OwnFloor); only then the game's search, which looks round the target's
-    // cell, on the target's floor.
+    // A shooter that can already hit its target on another floor from where it stands, and whose cell meets the request's
+    // own limits (its ranges from the target, the caster and the locus, validator, regions: CastSpots.Allows, the one filter
+    // every spot passes), stays there. Otherwise a spot on its own floor within the range rule and those limits
+    // (CastSpots.Spot); only then the game's search, which looks round the target's cell, on the target's floor.
+    // Safety net: a stay is answered once per caster, job and target in a tick. A caller that refuses it (it checks its own
+    // range again by a measure of its own) asks again from the same cell; the same answer again starts the same path to
+    // the cell it stands on, which arrives at once, and its toils recurse within the tick until the stack overflows (CE
+    // pack issue 5, while the CE pack's 3D scope of CE's hunt is missing). Asked again in that tick: Invalid, the game's
+    // search decides.
     [HarmonyPatch(typeof(CastPositionFinder), nameof(CastPositionFinder.TryFindCastPosition))]
     [PatchGroup(FailSoft.Combat, key: true)]
     [CombatPartOf(CombatPart.TargetPicking)]
@@ -648,12 +654,31 @@ namespace ProjectZ.Combat
             {
                 return IntVec3.Invalid;
             }
-            if (newReq.verb.CanHitTargetFrom(caster.Position, target) && (newReq.validator == null || newReq.validator(caster.Position)))
+            int now = Find.TickManager.TicksGame;
+            if (now != stayTick)
             {
-                return caster.Position;
+                stayTick = now;
+                stays.Clear();
             }
-            return CastSpots.OwnFloor(newReq, out IntVec3 dest) ? dest : IntVec3.Invalid;
+            (int, int, int) key = (caster.thingIDNumber, caster.CurJob?.loadID ?? -1, target.thingIDNumber);
+            if (stays.Contains(key))
+            {
+                StayRepeats++;
+                Log.WarningOnce("[ProjectZ] " + caster + "'s " + (caster.jobs?.curDriver?.GetType().FullName ?? "job") + " asked again for a shooting spot from where it stands in the same tick (it refused staying there): the game's own search decides. Further cases are not logged.", 61190341);
+                return IntVec3.Invalid;
+            }
+            IntVec3 spot = CastSpots.Spot(newReq, out IntVec3 dest) ? dest : IntVec3.Invalid;
+            if (spot == caster.Position)
+            {
+                stays.Add(key);
+            }
+            return spot;
         }
+
+        // The stays answered this tick (caster, its job, target), for the safety net; (tests) stays refused as repeats.
+        private static int stayTick = -1;
+        private static readonly HashSet<(int, int, int)> stays = new HashSet<(int, int, int)>();
+        public static int StayRepeats;
 
         // __state: ran = the prefix ran; spot = the spot it found (Invalid: none).
         public static bool Prefix(CastPositionRequest newReq, out IntVec3 dest, ref bool __result, out (bool ran, IntVec3 spot) __state)

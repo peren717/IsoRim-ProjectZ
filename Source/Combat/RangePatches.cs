@@ -15,8 +15,8 @@ namespace ProjectZ.Combat
     // AI shooting positions against a target on another floor, on the shooter's own floor: the game's search
     // (CastPositionFinder) looks round the target's cell, i.e. on the target's floor, so it never offers the ground
     // under a floor's edge to a raider below. Cells round the target's column on the shooter's floor out to the range
-    // rule's reach there; the game's limits (validator, ranges from the caster and the locus, region count, allowed
-    // area, reachability, known danger, reservations) and its preference (cover from the target, near the caster, the
+    // rule's reach there; the game's limits (the request's own: Allows, also on the shooter's own cell when it stays;
+    // allowed area, reachability, known danger, reservations) and its preference (cover from the target, near the caster, the
     // avoid grid) in short; the best spot that can hit the target (Verb.CanHitTargetFrom: sight and the range rule).
     public static class CastSpots
     {
@@ -24,12 +24,27 @@ namespace ProjectZ.Combat
 
         private static readonly List<KeyValuePair<float, IntVec3>> spots = new List<KeyValuePair<float, IntVec3>>();
 
-        public static bool OwnFloor(CastPositionRequest req, out IntVec3 dest)
+        // The spot between floors for a request (CastPositionFinder_Patch): the shooter's own cell when it meets the
+        // request's limits (Allows) and the shooter can hit the target from there (it stays), else the best spot on its own
+        // floor (Find). False: none (the game's search runs).
+        public static bool Spot(CastPositionRequest req, out IntVec3 dest) => Run(req, true, out dest);
+
+        // The best spot on the shooter's own floor only (the search, without staying).
+        public static bool OwnFloor(CastPositionRequest req, out IntVec3 dest) => Run(req, false, out dest);
+
+        private static bool Run(CastPositionRequest req, bool stay, out IntVec3 dest)
         {
             dest = IntVec3.Invalid;
             try
             {
-                return Find(req, out dest);
+                Prepare(req, out Limits l);
+                IntVec3 here = req.caster.Position;
+                if (stay && Allows(l, here) && req.verb.CanHitTargetFrom(here, req.target))
+                {
+                    dest = here;
+                    return true;
+                }
+                return Find(l, out dest);
             }
             catch (Exception e)
             {
@@ -42,11 +57,99 @@ namespace ProjectZ.Combat
             }
         }
 
-        private static bool Find(CastPositionRequest req, out IntVec3 dest)
+        // ---- the request's own limits on a spot, in ONE place for every spot ProjectZ answers between floors: the
+        // shooter's own cell when it stays (Spot) and each spot of the search on its own floor (Find). The limits the game's
+        // EvaluateCell applies to every cell it offers, the caster's own cell too: the range from the caster, the range
+        // from the locus, the range from the target, the validator, the regions within maxRegions of the caster (stricter
+        // than the game's: its region count is not stretched to reach the locus's region, as TryFindCastPosition does when
+        // a locus is set; the caster's own cell is always within them, so staying needs no region search).
+        // The range from the target is read as a weapon range (the callers pass their verb's range or a part of it): by the
+        // weapon rule between floors, GameRange's (the 3D distance, plus the height bonus shooting down while that combat
+        // part is on), the same rule as the search's radius in Find (user decision 2026-12-06: the bonus stays usable for
+        // AI positioning). Before, the shooter's own cell skipped this limit: a caller that checks its range again itself
+        // (Combat Extended's hunt) refused the stay and asked again from that same cell in the same tick, over and over,
+        // until the stack overflowed (the hunt-start loop, CE pack issue 5). A caller that checks again with a stricter
+        // measure is caught by the safety net (CastPositionFinder_Patch.Decide).
+        // Copied from RimWorld CastPositionFinder.EvaluateCell (watched, CopyWatches): a range limit counts when its square
+        // is over 0.01; the one from the target only under 250000 (500 cells: "no limit").
+        private const float LimitMinSquared = 0.01f, TargetLimitMaxSquared = 250000f;
+
+        private struct Limits
+        {
+            public CastPositionRequest req;
+            public Map map;
+            public float target;               // the range from the target (0: no limit), a weapon range (GameRange.Weapon's rule)
+            public float casterSq;             // 0: no limit
+            public float locus;                // the range from the locus (0: no limit), over the ground
+            public Vector3 locusV;
+            public int mark;                   // the regions within maxRegions of the caster (0: not marked yet, MarkRegions)
+        }
+
+        // The request's limits for a search from the caster's cell (the regions are marked only for the search, MarkRegions).
+        private static void Prepare(CastPositionRequest req, out Limits l)
+        {
+            l = default(Limits);
+            l.req = req;
+            l.map = req.caster.Map;
+            float t = req.maxRangeFromTarget * req.maxRangeFromTarget;
+            l.target = t > LimitMinSquared && t < TargetLimitMaxSquared ? req.maxRangeFromTarget : 0f;
+            float c = req.maxRangeFromCaster * req.maxRangeFromCaster;
+            l.casterSq = c > LimitMinSquared ? c : 0f;
+            if (req.maxRangeFromLocus * req.maxRangeFromLocus > LimitMinSquared && req.locus.IsValid)
+            {
+                l.locus = req.maxRangeFromLocus;
+                l.locusV = ProjectZ.Virtual(req.locus, l.map);
+            }
+        }
+
+        // The regions within maxRegions of the caster, marked for the search (a draw of Rand.Int, as the game's search).
+        // False: the caster is in no region (none can be within them).
+        private static bool MarkRegions(ref Limits l)
+        {
+            if (l.req.maxRegions <= 0)
+            {
+                return true;
+            }
+            Region region = l.req.caster.Position.GetRegion(l.map);
+            if (region == null)
+            {
+                return false;
+            }
+            l.mark = Rand.Int;
+            RegionTraverser.MarkRegionsBFS(region, null, l.req.maxRegions, l.mark);
+            return true;
+        }
+
+        // THE request filter: c meets the request's own limits.
+        private static bool Allows(in Limits l, IntVec3 c)
+        {
+            CastPositionRequest req = l.req;
+            if (l.casterSq > 0f && (c - req.caster.Position).LengthHorizontalSquared > l.casterSq)
+            {
+                return false;
+            }
+            if (l.locus > 0f && ProjectZ.VirtualFlatDistance(l.locusV, c.ToVector3Shifted(), l.map) > l.locus)
+            {
+                return false;
+            }
+            if (l.target > 0f && !GameRange.Within3D(l.target, GameRange.Weapon.sphere, c, req.target.Position, l.map))
+            {
+                return false;
+            }
+            if (req.validator != null && !req.validator(c))
+            {
+                return false;
+            }
+            // (the caster's own cell is within its regions; any other cell only in a search, MarkRegions)
+            return req.maxRegions <= 0 || c == req.caster.Position || l.mark != 0 && c.GetRegion(l.map)?.mark == l.mark;
+        }
+
+        private static bool Find(Limits l, out IntVec3 dest)
         {
             dest = IntVec3.Invalid;
+            CastPositionRequest req = l.req;
             Pawn caster = req.caster;
-            Map map = caster.Map;
+            Map map = l.map;
             Verb verb = req.verb;
             if (GameRange.MeleeReach(verb))
             {
@@ -61,32 +164,25 @@ namespace ProjectZ.Combat
                 return false;
             }
             float reach = GameRange.HorizontalReach(GameRange.Weapon, verb, ks, kt);
-            if (req.maxRangeFromTarget > 0.01f && req.maxRangeFromTarget < 500f)
+            if (l.target > 0f)
             {
-                reach = Mathf.Min(reach, GameRange.HorizontalReach(req.maxRangeFromTarget, GameRange.Weapon.sphere, ks, kt));
+                // (the request's range by the weapon rule, as Allows measures it)
+                reach = Mathf.Min(reach, GameRange.HorizontalReach(l.target, GameRange.Weapon.sphere, ks, kt));
             }
             if (reach < 1f)
             {
                 return false;
             }
             reach = Mathf.Min(reach, GenRadial.MaxRadialPatternRadius);
-            int mark = 0;
-            if (req.maxRegions > 0)
+            if (!MarkRegions(ref l))
             {
-                Region region = caster.Position.GetRegion(map);
-                if (region == null)
-                {
-                    return false;
-                }
-                mark = Rand.Int;
-                RegionTraverser.MarkRegionsBFS(region, null, req.maxRegions, mark);
+                return false;
             }
             AvoidGrid avoid = null;
             if (caster.TryGetAvoidGrid(out AvoidGrid grid, onlyIfLordAllows: false) && grid.Grid.Length == map.cellIndices.NumGridCells)
             {
                 avoid = grid;   // (reading Grid regenerates it when dirty)
             }
-            Vector3 locusV = req.maxRangeFromLocus > 0.01f && req.locus.IsValid ? ProjectZ.Virtual(req.locus, map) : Vector3.zero;
             spots.Clear();
             PrefBegin(req, map);
             int n = GenRadial.NumCellsInRadius(reach);
@@ -97,23 +193,11 @@ namespace ProjectZ.Combat
                 {
                     continue;
                 }
-                if (req.maxRangeFromCaster > 0.01f && (c - caster.Position).LengthHorizontalSquared > req.maxRangeFromCaster * req.maxRangeFromCaster)
-                {
-                    continue;
-                }
-                if (req.maxRangeFromLocus > 0.01f && req.locus.IsValid && ProjectZ.VirtualFlatDistance(locusV, c.ToVector3Shifted(), map) > req.maxRangeFromLocus)
-                {
-                    continue;
-                }
-                if (req.validator != null && !req.validator(c))
+                if (!Allows(l, c))
                 {
                     continue;
                 }
                 if (!c.WalkableBy(map, caster) || c != caster.Position && !c.InAllowedArea(caster))
-                {
-                    continue;
-                }
-                if (mark != 0 && c.GetRegion(map)?.mark != mark)
                 {
                     continue;
                 }

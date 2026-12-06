@@ -41,6 +41,9 @@ namespace ProjectZ.Dev
     //                                   without floors (TestWarmupAim)
     //                                   stairsreentry: stairs killed by a real IED's blast with something on their landing
     //                                   (issue 7), alone or with CE and its pack, -projectzfloors=3 -projectzseed=7 (TestStairsReentry)
+    //                                   huntloop: a hunt from an upper floor's edge at an animal on the ground and on one floor, real
+    //                                   work scan and hunt job (CE pack issue 5: the hunt-start loop), alone or with CE and its pack,
+    //                                   -projectzfloors=2 -projectzseed=7 (TestHuntLoop)
     //                                   routerfix: the router's failure handling (a forced failure: answered, memo,
     //                                   one message a minute with the pawn, job and mods; Dev/TestRouterFix.cs)
     //                                   deckkin: gravship decks without Substructure's tag but with its affordance (slab, stairs
@@ -1456,6 +1459,11 @@ namespace ProjectZ.Dev
                 StepStairsReentry(map);
                 return;
             }
+            if (stage.StartsWith("hn_"))
+            {
+                StepHuntLoop(map);
+                return;
+            }
             if (stage.StartsWith("g_"))
             {
                 StepRange(map);
@@ -2039,6 +2047,10 @@ namespace ProjectZ.Dev
                     else if (mode == "stairsreentry")
                     {
                         stage = "se_setup";
+                    }
+                    else if (mode == "huntloop")
+                    {
+                        stage = "hn_setup";
                     }
                     else if (mode == "range")
                     {

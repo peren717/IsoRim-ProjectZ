@@ -25,7 +25,7 @@ namespace ProjectZ
             (typeof(Projectile), "CheckForFreeIntercept", new[] { typeof(IntVec3) }, "c6b8236cf69a9b4c", "ProjectZ, Projectile_Intercept_Patch.InterceptChance (intercept chances)"),
             (typeof(ShotReport), nameof(ShotReport.HitReportFor), null, "e4356e075214a959", "ProjectZ, ShotReport_Patch.SmokeFactor (blind smoke 0.7)"),
             (typeof(CastPositionFinder), nameof(CastPositionFinder.TryFindCastPosition), null, "bc5b6ff2d2b0bb55", "ProjectZ, CastSpots.PrefBegin (the optimal range)"),
-            (typeof(CastPositionFinder), "EvaluateCell", null, "73dd932fb9233b42", "ProjectZ, CastSpots.Preference (the avoid grid's factor)"),
+            (typeof(CastPositionFinder), "EvaluateCell", null, "73dd932fb9233b42", "ProjectZ, CastSpots.Preference (the avoid grid's factor), CastSpots.Allows (when a range limit counts: squared over 0.01, from the target under 250000)"),
             (typeof(AvoidGrid), "PrintAvoidGridAroundTurret", null, "e4c63f1905e25ab9", "ProjectZ, AvoidGrid_Turret_Patch.Mark (a turret's avoid marks)"),
             (typeof(JobGiver_AnimalFlee), "TryGiveJob", null, "4e2790d4e9c85999", "ProjectZ, FloorUnstrand.CalmRadius (the flee distance 24)"),
             (typeof(Verb), "CanHitCellFromCellIgnoringRange", null, "ec7f9fd296dc2225", "ProjectZ, Verb_CanHitCell_Patch.Fallback (a shot's sight rule without the game's method)"),
