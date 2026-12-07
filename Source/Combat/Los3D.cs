@@ -153,14 +153,35 @@ namespace ProjectZ.Combat
         // corner walks). Works on a map without floors too (one level: walls, and roofs above the storey).
         public static bool Clear(IntVec3 src, float hs, IntVec3 dst, float ht, Map map, Func<IntVec3, bool> validator = null)
         {
+            return Line(src, hs, dst, ht, map, null, validator, out _, out _, out _) == LineClear;
+        }
+
+        // Clear's walk, telling where it is first blocked: false when the line is clear (or an end is off the ground rows:
+        // then at is Invalid). at: the cell of the first column that blocks it, on the level of what blocks it there (a
+        // sight-blocking building's storey, the validator's cell; for a solid plane, the side the line meets it from,
+        // Column.PlaneSide); plane: it is a solid plane (a slab, a roof) the line crosses, not a building. skip: ground
+        // columns whose buildings don't count (null: none; planes always do), e.g. the game's leaning room by a shooter.
+        public static bool FirstBlock(IntVec3 src, float hs, IntVec3 dst, float ht, Map map, Func<IntVec3, bool> skip, out IntVec3 at, out bool plane, Func<IntVec3, bool> validator = null)
+        {
+            return Line(src, hs, dst, ht, map, skip, validator, out at, out plane, out _) == LineBlocked;
+        }
+
+        private const int LineClear = 0, LineBlocked = 1, LineOffRows = 2;
+
+        // The one walk of Clear and FirstBlock.
+        private static int Line(IntVec3 src, float hs, IntVec3 dst, float ht, Map map, Func<IntVec3, bool> skip, Func<IntVec3, bool> validator, out IntVec3 at, out bool plane, out int level)
+        {
             Calls++;
+            at = IntVec3.Invalid;
+            plane = false;
+            level = 0;
             int ks = Levels.LevelOf(src, map);
             int kt = Levels.LevelOf(dst, map);
             IntVec3 gs = ProjectZ.GroundCellOf(src, map);
             IntVec3 gt = ProjectZ.GroundCellOf(dst, map);
             if (ks == Levels.None || kt == Levels.None || !gs.IsValid || !gt.IsValid)
             {
-                return false;
+                return LineOffRows;
             }
             float storey = IsoRimBridge.StoreyHeight;
             float wall = IsoRimBridge.WallHeight;
@@ -177,13 +198,15 @@ namespace ProjectZ.Combat
                 t1 = PartEnd(gs.x, gs.z, gt.x, gt.z, w.x, w.z, last, t1);
                 float a = b;
                 b = last ? h1 : h0 + (h1 - h0) * t1;
-                if (Blocked(map, new IntVec3(w.x, 0, w.z), a, b, first, last, storey, wall, lowest, top, !first && !last, validator))
+                IntVec3 g = new IntVec3(w.x, 0, w.z);
+                if (BlockOf(map, g, a, b, first, last, storey, wall, lowest, top, !first && !last, validator, out level, out plane) && (plane || skip == null || !skip(g)))
                 {
-                    return false;
+                    at = plane ? Column.PlaneSide(g, level, b < a, map) : Levels.Cell(g, level, map);
+                    return LineBlocked;
                 }
                 if (last)
                 {
-                    return true;
+                    return LineClear;
                 }
                 w.Step();
                 first = false;
@@ -289,9 +312,21 @@ namespace ProjectZ.Combat
         // of the map; level k's floor at k * storey (negative below the ground).
         private static bool Blocked(Map map, IntVec3 g, float a, float b, bool start, bool end, float storey, float wall, int lowest, int top, bool inner, Func<IntVec3, bool> validator)
         {
+            return BlockOf(map, g, a, b, start, end, storey, wall, lowest, top, inner, validator, out _, out _);
+        }
+
+        // As Blocked, with the level of what blocks: a solid plane's (plane true; FirstPlane's upper level), a building's
+        // storey, the validator's cell's level.
+        private static bool BlockOf(Map map, IntVec3 g, float a, float b, bool start, bool end, float storey, float wall, int lowest, int top, bool inner, Func<IntVec3, bool> validator, out int level, out bool plane)
+        {
+            level = 0;
+            plane = false;
             // planes crossed, the end columns included
-            if (FirstPlane(map, g, a, b, start, end, storey, lowest, top) != int.MinValue)
+            int p = FirstPlane(map, g, a, b, start, end, storey, lowest, top);
+            if (p != int.MinValue)
             {
+                level = p;
+                plane = true;
                 return true;
             }
             float lo = a < b ? a : b, hi = a < b ? b : a;
@@ -307,6 +342,7 @@ namespace ProjectZ.Combat
                 float bottom = k * storey;
                 if (hi >= bottom && lo <= bottom + wall && Column.BlockAt(g, k, map))
                 {
+                    level = k;
                     return true;
                 }
             }
@@ -315,6 +351,7 @@ namespace ProjectZ.Combat
                 int kf = Mathf.Clamp(Mathf.FloorToInt((lo + hi) * 0.5f / storey), lowest, top);
                 if (!validator(Levels.Cell(g, kf, map)))
                 {
+                    level = kf;
                     return true;
                 }
             }

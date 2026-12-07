@@ -218,8 +218,10 @@ namespace ProjectZ.Dev
 
         private static int fTickRuns;
 
-        // finalsay / lobbed: nothing but the check's own pawns on the map (no wild animals, visitors, sleeping threats; no
-        // new wild animals, incidents or mental breaks), so no stray pawn walks into a fixture or becomes a target.
+        // The fixtures' quiet map (the one place; finalsay, lobbed, aimedge, drops, flame, huntloop, los3d, othermods,
+        // wildmiss): nothing but the check's own pawns on the map (no wild animals, visitors, sleeping threats; no new wild
+        // animals, incidents or mental breaks), so no stray pawn walks into a fixture or becomes a target (a wild fox once
+        // climbed the othermods turret's stairs). Test mode only: the spawner prefix is a test Harmony patch.
         private static bool fQuietPatched;
 
         private static void FQuiet(Map map, bool first)
@@ -237,15 +239,25 @@ namespace ProjectZ.Dev
             Find.Storyteller.storytellerComps.Clear();
             Find.Storyteller.incidentQueue.Clear();
             DebugSettings.enableRandomMentalStates = false;
-            List<Pawn> stray = map.mapPawns.AllPawnsSpawned.Where(p => p.Faction != Faction.OfPlayer && !p.Destroyed).ToList();
-            foreach (Pawn p in stray)
-            {
-                p.Destroy();
-            }
+            List<Pawn> stray = ClearStrayPawns(map);
             if (first)
             {
                 Info($"quiet: {stray.Count} pawns not of the colony removed ({string.Join(", ", stray.Select(p => p.kindDef.defName).Distinct().Take(10))}); wild animal spawning, incidents and random mental breaks off");
             }
+        }
+
+        // Every spawned pawn not of the colony (wild animals, visitors, threats) removed; returns them (FQuiet, R2Clear).
+        private static List<Pawn> ClearStrayPawns(Map map)
+        {
+            List<Pawn> stray = map.mapPawns.AllPawnsSpawned.Where(p => p.Faction != Faction.OfPlayer && !p.Destroyed).ToList();
+            foreach (Pawn p in stray)
+            {
+                if (!p.Destroyed)
+                {
+                    p.Destroy();
+                }
+            }
+            return stray;
         }
 
         private static bool FNoWildSpawnPrefix() => false;

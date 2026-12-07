@@ -213,9 +213,22 @@ namespace ProjectZ.Dev
         // thingIDNumber.
         private static readonly Dictionary<int, int> iDraws = new Dictionary<int, int>();
 
+        // Where the game launched each projectile from (Projectile.Launch's origin argument: the caster's DrawPos at that
+        // tick, before ProjectZ moves a shot between floors onto the target floor's rows), by thingIDNumber. A shooter's
+        // drawn position moves after the shot (the game's shoot lean, the tweener), so the muzzle the shot really left from
+        // is found from this point, not from where the shooter is drawn when the check looks.
+        private static readonly Dictionary<int, Vector3> iLaunchAt = new Dictionary<int, Vector3>();
+
         internal static void PatchBulletPitch(Harmony h)
         {
             h.Patch(AccessTools.DeclaredMethod(typeof(Projectile), "DrawAt", new[] { typeof(Vector3), typeof(bool) }), postfix: new HarmonyMethod(typeof(TestRunner), nameof(IDrawPostfix)));
+            h.Patch(AccessTools.Method(typeof(Projectile), nameof(Projectile.Launch), new[] { typeof(Thing), typeof(Vector3), typeof(LocalTargetInfo), typeof(LocalTargetInfo), typeof(ProjectileHitFlags), typeof(bool), typeof(Thing), typeof(ThingDef) }),
+                prefix: new HarmonyMethod(typeof(TestRunner), nameof(ILaunchPrefix)));
+        }
+
+        private static void ILaunchPrefix(Projectile __instance, Vector3 origin)
+        {
+            iLaunchAt[__instance.thingIDNumber] = origin;
         }
 
         private static void IDrawPostfix(Projectile __instance)
@@ -269,13 +282,17 @@ namespace ProjectZ.Dev
             int ko = cross ? x.from : ProjectZ.FloorOf(p.Position, map);
             int kd = cross ? x.to : ko;
             float storey = IsoRimBridge.StoreyHeight;
-            // The expected start: the muzzle of the real shooter (a manned mortar: its barrel), from where the game
-            // launched the shot (the shooter's middle), toward the destination over the ground.
+            // The expected start: the muzzle of the real shooter (a manned mortar: its barrel) toward the destination over
+            // the ground, where it was when the game launched the shot. IsoRim's muzzle is the barrel tip as drawn now; the
+            // shooter is drawn elsewhere since (the game's shoot lean ends), so it is moved by the drawn shooter's move
+            // since the launch (iLaunchAt: its middle at the launch tick).
             Thing owner = c.target == 'm' ? (Thing)iMortar : Shooter(c);
+            Vector3 launchAt = iLaunchAt.TryGetValue(p.thingIDNumber, out Vector3 la) ? la : owner.DrawPos;
+            Vector3 moved = new Vector3(launchAt.x - owner.DrawPos.x, 0f, launchAt.z - owner.DrawPos.z);
             Vector3 dg = OverGround(d, kd * storey + IsoRimBridge.AimHeight(p), map);
-            Vector3 og = OverGround(owner.DrawPos, 0f, map);
+            Vector3 og = OverGround(launchAt, 0f, map);
             Vector3 dir = new Vector3(dg.x - og.x, 0f, dg.z - og.z).normalized;
-            Vector3 m = IsoRimBridge.Muzzle(owner, p.EquipmentDef, owner.DrawPos, dir);
+            Vector3 m = IsoRimBridge.Muzzle(owner, p.EquipmentDef, owner.DrawPos, dir) + moved;
             Vector3 muzzle = OverGround(m, ko * storey + m.y, map);
             Vector3? ds = IsoRimBridge.DrawnStart(p);
             Vector3 start = ds.HasValue ? OverGround(ds.Value, ds.Value.y, map) : OverGround(o, IsoRimBridge.ProjectileHeight(p, o), map);

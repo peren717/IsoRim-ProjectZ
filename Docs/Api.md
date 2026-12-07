@@ -90,7 +90,7 @@ checks in code that isn't a patch.
 | **TargetPicking** | `AttackTargetFinder_Best_Patch` (key) | `AttackTargetFinder.BestAttackTarget` | |
 | | `CastPositionFinder_Patch` (key) | `CastPositionFinder.TryFindCastPosition` (CastSpots) | |
 | **HitReport** | `ShotReport_Patch` (key) | `ShotReport.HitReportFor` | `Api.HeightAccuracyBonus` |
-| | `ShootLine_MissWild_Patch` (key) | `ShootLine.ChangeDestToMissWild` | |
+| | `ShootLine_MissWild_Patch` (key) | `ShootLine.ChangeDestToMissWild` | Between floors its 3D clip (Los3D.FirstBlock from the real source) runs only while `CombatGate.On(Flights)` (checked per miss); with Flights released the game's flat clip stays |
 | **HeightAccuracy** | (rule) | | `CombatGate.HeightBonus`, settings slider |
 | **Flights** | `Projectile_Launch_Patch` (key) | `Projectile.Launch` | IsoRim `ProjectileCard` (ProjectilePitch) and `AddProjectileArc` (IsoRimBridge, an OnSettle step) |
 | | `Projectile_Intercept_Patch` (key) | `Projectile.CheckForFreeIntercept` | |

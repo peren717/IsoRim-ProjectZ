@@ -324,7 +324,15 @@ namespace ProjectZ.Combat
         }
     }
 
-    // A shot that goes wild between floors scatters around the target as seen from the shooter's spot on its floor.
+    // A shot that goes wild between floors scatters around the target as seen from the shooter's spot on its floor (the
+    // game's "not behind the shooter" rule measured from the shooter's column on the target's floor).
+    // Where the miss may land is not the game's flat sight walk: from that swapped source it would run on the target's
+    // floor from under the shooter and stop the miss at the first wall there (an upstairs turret's misses all hit the
+    // walls of its own ground floor). So the game's flat clip is skipped (its flyOverhead argument, as for a shot flying
+    // overhead) and done in 3D from the real source after the method (Clip3D): the game's rule with Los3D's line.
+    // Only while ProjectZ flies shots between floors (part Flights on): a slab or roof the miss crosses is left to its
+    // flight (Projectile_Intercept_Patch); with Flights released an addon flies the shot and the game's clip stays as
+    // before. A shot the game already flies overhead is not clipped (as in the game). Same floor: the method untouched.
     [HarmonyPatch(typeof(ShootLine), nameof(ShootLine.ChangeDestToMissWild))]
     [PatchGroup(FailSoft.Combat, key: true)]
     [CombatPartOf(CombatPart.HitReport)]
@@ -332,23 +340,70 @@ namespace ProjectZ.Combat
     {
         private static readonly AccessTools.StructFieldRef<ShootLine, IntVec3> source = AccessTools.StructFieldRefAccess<ShootLine, IntVec3>("source");
 
-        public static void Prefix(ref ShootLine __instance, Map map, out IntVec3 __state)
+        private static readonly AccessTools.StructFieldRef<ShootLine, IntVec3> dest = AccessTools.StructFieldRefAccess<ShootLine, IntVec3>("dest");
+
+        // The real source of a line between floors, and whether its clip is ProjectZ's (Clip3D).
+        public struct State
         {
-            __state = IntVec3.Invalid;
+            public IntVec3 source;
+            public bool clip;
+        }
+
+        public static void Prefix(ref ShootLine __instance, ref bool flyOverhead, Map map, out State __state)
+        {
+            __state = new State { source = IntVec3.Invalid };
             if (map != null && Heights.CrossFloor(__instance.Source, __instance.Dest, map))
             {
-                __state = __instance.Source;
+                __state.source = __instance.Source;
                 source(ref __instance) = Heights.OnFloorOf(__instance.Source, __instance.Dest, map);
+                if (!flyOverhead && CombatGate.On(CombatPart.Flights))
+                {
+                    flyOverhead = true;
+                    __state.clip = true;
+                }
             }
         }
 
-        public static void Postfix(ref ShootLine __instance, IntVec3 __state)
+        public static void Postfix(ref ShootLine __instance, Map map, State __state)
         {
-            if (__state.IsValid)
+            if (!__state.source.IsValid)
             {
-                source(ref __instance) = __state;
+                return;
+            }
+            source(ref __instance) = __state.source;
+            if (__state.clip)
+            {
+                Clip3D(ref __instance, map);
             }
         }
+
+        // The game's clip of a wild miss (ShootLine.ChangeDestToMissWild after its scatter) along the 3D line from the real
+        // source: a destination the source sees stays (the game's CellCanSeeCell: the flight's clear line, Flights.ClearLine);
+        // else the miss stops where the line is first blocked (Los3D.FirstBlock): at a sight-blocking building (a wall, a
+        // closed door; open doors let it by; none within 1.5 cells of the source counted, the game's leaning room), or on
+        // the near side of a slab or roof it crosses (Column.PlaneSide; the flight alone would miss one on a diagonal step
+        // near the shooter, where the game checks no interception). The line's heights are the flight's (Flights.LineStart,
+        // LineEnd), the miss aimed as its launch will count it: its verb's target a thing (unknown verb: aimed).
+        private static void Clip3D(ref ShootLine line, Map map)
+        {
+            IntVec3 s = line.Source, d = line.Dest;
+            LocalTargetInfo cell = new LocalTargetInfo(d);
+            if (!d.IsValid || !d.InBounds(map) || Flights.ClearLine(s, d, cell, map, out _))
+            {
+                return;
+            }
+            Verb v = Lobbed.casting;
+            bool aimed = v == null || Flights.Aimed(cell, v.CurrentTarget);
+            IntVec3 gs = ProjectZ.GroundCellOf(s, map);
+            if (Los3D.FirstBlock(s, Flights.LineStart, d, Flights.LineEnd(aimed, false, 0f), map, g => g.InHorDistOf(gs, LeanRoom), out IntVec3 at, out _) && at.IsValid)
+            {
+                dest(ref line) = at;
+            }
+        }
+
+        // The game's leaning room in its clip (ShootLine.ChangeDestToMissWild, inline there: nothing to ask): a filled cell
+        // this close to the source does not stop a wild miss. Copied from vanilla 1.7.
+        private const float LeanRoom = 1.5f;
     }
 
     // Seeing a target on another floor (target finder validators): Los3D with the game's leaning and its validator
@@ -727,6 +782,21 @@ namespace ProjectZ.Combat
         // aimed at that cell (it flies the clear line to it), not a miss.
         public static bool AimedAtCell;
 
+        // A direct shot's line between floors, the one place for its heights (cells over each end's floor): it leaves at
+        // the shooter's eye and ends at the target's aim height: an aimed shot (Aimed) along a clear line at that line's
+        // clear aim height (ClearLine), an aimed one without at chest height, a shot at a bare cell just over the ground
+        // (CellShotEnd of a wall's height). Read by the flight (Projectile_Launch_Patch) and by a wild miss's clip
+        // (ShootLine_MissWild_Patch.Clip3D), so the two never disagree.
+        public const float CellShotEnd = 0.1f;   // a wall's height share
+
+        public static float LineStart => Los3D.Eye;
+
+        public static float LineEnd(bool aimed, bool clear, float aim) => !aimed ? CellShotEnd * IsoRimBridge.WallHeight : clear ? aim : Los3D.AimChest;
+
+        // A shot aimed at something (not a miss at a bare cell): its used or intended target is a thing, or a spray's drop
+        // aimed at a cell (AimedAtCell).
+        public static bool Aimed(LocalTargetInfo used, LocalTargetInfo intended) => used.HasThing || intended.HasThing || AimedAtCell;
+
         public sealed class Flight
         {
             public float hs;
@@ -922,17 +992,17 @@ namespace ProjectZ.Combat
             if (!lobbed)
             {
                 // (a spray's drop aimed at a cell the caster sees counts as aimed: AimFloor.Launch)
-                bool aimed = land == kd && (__instance.usedTarget.HasThing || __instance.intendedTarget.HasThing || Flights.AimedAtCell);
+                bool aimed = land == kd && Flights.Aimed(__instance.usedTarget, __instance.intendedTarget);
                 // An aimed shot along a clear line of sight (Los3D from the shoot line's source, the spawn cell) flies at
                 // its heights (eye to the clear aim height) and never stops on a slab or roof: the line crossed none.
                 float aim = Los3D.AimChest;
                 bool clear = aimed && Flights.ClearLine(spawn, dc, __instance.usedTarget, map, out aim);
                 float wall = IsoRimBridge.WallHeight;
-                float hs = ko * Heights.Storey + Los3D.Eye / wall;
+                float hs = ko * Heights.Storey + Flights.LineStart / wall;
                 Flights.table.AddOrUpdate(__instance, new Flights.Flight
                 {
                     hs = hs,
-                    ht = land * Heights.Storey + (aimed ? (clear ? aim : Los3D.AimChest) / wall : 0.1f),
+                    ht = land * Heights.Storey + Flights.LineEnd(aimed, clear, aim) / wall,
                     last = hs,
                     clear = clear
                 });
@@ -1046,7 +1116,7 @@ namespace ProjectZ.Combat
                 float level = k * Heights.Storey;
                 if (level >= lo && level <= hi && Column.PlaneSolid(g, k, map))
                 {
-                    IntVec3 hitCell = ProjectZ.CellOnFloor(g, Mathf.Min(down ? k : k - 1, a.MaxLevel), map);
+                    IntVec3 hitCell = Column.PlaneSide(g, k, down, map);
                     if (hitCell.IsValid)
                     {
                         p.Position = hitCell;

@@ -94,6 +94,7 @@ namespace ProjectZ.Dev
             switch (stage)
             {
                 case "om_setup":
+                    FQuiet(map, true);   // (no wild animal climbs to the O3 turret's deck)
                     SetupShipSet(map, "om_o1");
                     return;
 
@@ -210,7 +211,7 @@ namespace ProjectZ.Dev
                     omHits = 0;
                     Info($"O3 turret {omTurret} ({omTurret.GetType().Name}) at {omTurret.Position} (floor {ProjectZ.FloorOf(omTurret.Position, map) + 1}), raider at {rc}; 3D distance {Combat.Range3D.Distance(omTurret.Position, rc, map):0.0}, range {omTurret.AttackVerb?.EffectiveRange:0.0}; self-turn {omSelfTurn}");
                     SeedTicks("om_o3");
-                    TickUntil(1500, OmWatch, "om_o3_check", 1);
+                    TickUntil(OmFireTicksMax, OmWatch, "om_o3_check", 1);
                     return;
                 }
                 case "om_o3_check":
@@ -221,7 +222,6 @@ namespace ProjectZ.Dev
                     float rot = omTop(omTurret).CurRotation;
                     float err = Mathf.Abs(Mathf.DeltaAngle(rot, trueAngle));
                     int shots = global::ProjectZ.Combat.PZCombatStats.shots.Count(s => s.launcher == omTurret.ToString());
-                    bool hit = omRaider.Dead || omRaider.Downed || omRaider.health.hediffSet.hediffs.Count > omRaiderHediffs;
                     List<float> moving = omTurns.Where(x => x > 0.001f).ToList();
                     string turnInfo = $"max turn {omMaxTurn:0.000} deg/tick, median while turning {(moving.Count > 0 ? moving.OrderBy(x => x).ElementAt(moving.Count / 2) : 0f):0.000}, ticks turning {moving.Count}/{omTicks}";
                     string aimInfo = $"gun at {rot:0.0}, true direction (Api.AimPoint) {trueAngle:0.0}, raw-cell direction {flatAngle:0.0}, error {err:0.0}";
@@ -239,7 +239,7 @@ namespace ProjectZ.Dev
                         // another mod's own turret class: measured and logged (its own turning; it gets Api.AimPoint from its pack)
                         Result($"O3 {omTurretDef} turns at most a few degrees a tick (not snapped by ProjectZ)", omMaxTurn < 10f && moving.Count > 1, turnInfo + "; " + aimInfo);
                     }
-                    Result("O3 the turret fires at the raider on the ground and hits", omHits > 0 && hit, $"hits by the turret {omHits}, shots counted {shots}, raider {(omRaider.Dead ? "dead" : omRaider.Downed ? "downed" : "standing")}, hediffs {omRaiderHediffs} -> {omRaider.health.hediffSet.hediffs.Count}");
+                    Result("O3 the turret fires at the raider on the ground and hits", OmHitLanded(), $"hits by the turret {omHits}, shots counted {shots} in {omTicks} ticks, raider {(omRaider.Dead ? "dead" : omRaider.Downed ? "downed" : "standing")}, hediffs {omRaiderHediffs} -> {omRaider.health.hediffSet.hediffs.Count}");
                     ShotAt(map, 1, SS(22, 5), 26f);
                     Wait(10, "om_o3_shot");
                     return;
@@ -254,7 +254,20 @@ namespace ProjectZ.Dev
             }
         }
 
-        // Per tick: how far the gun turned (degrees), until the raider is down.
+        // O3's fire window (ticks): the turret fires until its first hit lands. Long enough for dozens of shots, so the
+        // check never hangs on the luck of a handful of rolls at the turret's ~30 % hit chance (the 8 shots of a 1500-tick
+        // window all missed on seed 7's map after game 1.7.5028); the ticks are seeded, so a run is the same every time.
+        private const int OmFireTicksMax = 6000;
+
+        // The least O3 watches the gun turn for (ticks; the old fixed window), however early the first hit lands, so the
+        // turn checks always have the same span to measure.
+        private const int OmTurnTicksMin = 1500;
+
+        // A hit by the turret on the raider that did something (an injury, or the raider down or dead).
+        private static bool OmHitLanded() => omHits > 0 && (omRaider.Dead || omRaider.Downed || omRaider.health.hediffSet.hediffs.Count > omRaiderHediffs);
+
+        // Per tick: how far the gun turned (degrees), until the turret's first hit has landed and OmTurnTicksMin ticks are
+        // watched (or the raider is down).
         private static bool OmWatch()
         {
             omTicks++;
@@ -266,7 +279,7 @@ namespace ProjectZ.Dev
                 omMaxTurn = Mathf.Max(omMaxTurn, d);
             }
             omLastRot = rot;
-            return omRaider.Dead || omRaider.Downed;
+            return omRaider.Dead || omRaider.Downed || OmHitLanded() && omTicks >= OmTurnTicksMin;
         }
 
         // The prefixes on GetConnectedSubstructure in the order Harmony runs them (owner, priority, index), and ProjectZ's place

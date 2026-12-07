@@ -89,47 +89,13 @@ namespace ProjectZ.Dev
             // field at a fixed place (the first, in a fixed order from the map's south middle, with nothing indestructible
             // in it), made bare soil without roofs, things or animals; the setup's random picks under a fixed state.
             Rand.PushState(FixtureSeed("dm_setup"));
-            CellRect found = CellRect.Empty;
-            int x0 = map.Size.x / 2 - 7;
-            for (int i = 0; i < 40 && found.Area == 0; i++)
-            {
-                int x = x0 + (i % 2 == 0 ? 1 : -1) * (i + 1) / 2 * 17;
-                CellRect r = new CellRect(x, 3, 15, 30);
-                if (r.minX >= 3 && r.maxX < map.Size.x - 3 && r.maxZ < an.groundZ - 3
-                    && !r.ExpandedBy(1).Cells.Any(c => c.GetThingList(map).Any(t => !t.def.destroyable)))
-                {
-                    found = r;
-                }
-            }
+            CellRect found = SouthField(map, 15, 30, out IntVec3 away);
             if (found.Area == 0)
             {
                 Rand.PopState();
                 Result("directmiss field", false, "no field without indestructible things");
                 Finish();
                 return;
-            }
-            IntVec3 away = new IntVec3(found.minX > map.Size.x / 2 ? 5 : map.Size.x - 6, 0, 5);
-            foreach (IntVec3 c in found.ExpandedBy(1))
-            {
-                foreach (Thing t in c.GetThingList(map).ToList())
-                {
-                    if (t is Pawn p)
-                    {
-                        Teleport(p, CellFinder.RandomClosewalkCellNear(away, map, 6));
-                    }
-                    else if (!t.Destroyed)
-                    {
-                        t.Destroy();
-                    }
-                }
-                map.terrainGrid.SetTerrain(c, TerrainDefOf.Soil);
-                map.roofGrid.SetRoof(c, null);
-                map.fogGrid.Unfog(c);
-                IntVec3 up = ProjectZ.CellOnFloor(c, 1, map);
-                if (up.IsValid)
-                {
-                    map.fogGrid.Unfog(up);
-                }
             }
             DebugSettings.enableRandomMentalStates = false;
             Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
@@ -163,6 +129,55 @@ namespace ProjectZ.Dev
             dmHarmony.Patch(AccessTools.Method(typeof(GenExplosion), nameof(GenExplosion.DoExplosion)), prefix: new HarmonyMethod(typeof(TestRunner), nameof(DmExplosion)));
             Info($"directmiss: field {found}, slab {dmSlab} on floor 2, shooter {dmShooter}, aimed cell {dmAim} (ground {ProjectZ.GroundCellOf(dmAim, map)})");
             Wait(10, "dm_fire");
+        }
+
+        // A w x h field at a fixed place (directmiss, wildmiss): the first, in a fixed order from the map's south middle, with
+        // nothing indestructible in it (or its 1-cell rim), made bare soil without roofs, things or fog (the ground and the
+        // floor above it); pawns in it moved near 'away' (a south corner on the other side of the map's middle).
+        // CellRect.Empty when there is none. Call under the fixture's Rand state (the moves are random picks).
+        private static CellRect SouthField(Map map, int w, int h, out IntVec3 away)
+        {
+            away = IntVec3.Invalid;
+            CellRect found = CellRect.Empty;
+            int x0 = map.Size.x / 2 - w / 2;
+            for (int i = 0; i < 40 && found.Area == 0; i++)
+            {
+                int x = x0 + (i % 2 == 0 ? 1 : -1) * (i + 1) / 2 * (w + 2);
+                CellRect r = new CellRect(x, 3, w, h);
+                if (r.minX >= 3 && r.maxX < map.Size.x - 3 && r.maxZ < ProjectZ.GroundZ(map) - 3
+                    && !r.ExpandedBy(1).Cells.Any(c => c.GetThingList(map).Any(t => !t.def.destroyable)))
+                {
+                    found = r;
+                }
+            }
+            if (found.Area == 0)
+            {
+                return found;
+            }
+            away = new IntVec3(found.minX > map.Size.x / 2 ? 5 : map.Size.x - 6, 0, 5);
+            foreach (IntVec3 c in found.ExpandedBy(1))
+            {
+                foreach (Thing t in c.GetThingList(map).ToList())
+                {
+                    if (t is Pawn p)
+                    {
+                        Teleport(p, CellFinder.RandomClosewalkCellNear(away, map, 6));
+                    }
+                    else if (!t.Destroyed)
+                    {
+                        t.Destroy();
+                    }
+                }
+                map.terrainGrid.SetTerrain(c, TerrainDefOf.Soil);
+                map.roofGrid.SetRoof(c, null);
+                map.fogGrid.Unfog(c);
+                IntVec3 up = ProjectZ.CellOnFloor(c, 1, map);
+                if (up.IsValid)
+                {
+                    map.fogGrid.Unfog(up);
+                }
+            }
+            return found;
         }
 
         private static int DmInjuries() => dmShooter.health.hediffSet.hediffs.Count(h => h is Hediff_Injury);

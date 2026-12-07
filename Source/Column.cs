@@ -35,6 +35,14 @@ namespace ProjectZ
             return L;
         }
 
+        // The cell a line meets plane L over g from (the plane between level L-1 and level L): coming down, level L's (on
+        // top of it), going up, level L-1's (under it); the top level's roof from above: the top level. Where a shot that
+        // stops at the plane lies (Projectile_Intercept_Patch, ShootLine_MissWild_Patch.Clip3D through Los3D.FirstBlock).
+        public static IntVec3 PlaneSide(IntVec3 g, int L, bool down, Map map)
+        {
+            return Levels.Cell(g, System.Math.Min(down ? L : L - 1, Levels.Max(map)), map);
+        }
+
         // The horizontal plane between level L-1 and level L over g is solid: the cell below has a roof (not the
         // stairwell's opening) or level L has a floor there (the two go together: FloorRoof). L = Max + 1 is the top
         // level's roof.

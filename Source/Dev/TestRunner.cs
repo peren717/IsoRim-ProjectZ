@@ -157,6 +157,10 @@ namespace ProjectZ.Dev
     //                                   directmiss: a direct rocket from a floor-2 slab missing over open air lands on the
     //                                   ground below, the shooter's slab intact (real AttackStatic, seeded ticks);
     //                                   -projectzfloors=3 -projectzseed=7 (TestDirectMiss)
+    //                                   wildmiss: where wild misses land; a shooter on a floor-2 slab over a walled house
+    //                                   misses near its aimed ground cell, never into the house under it; the same-floor
+    //                                   control lists its misses for base vs head (real AttackStatic, seeded ticks);
+    //                                   -projectzfloors=3 -projectzseed=7, or -projectzfloors=1 (control only) (TestWildMiss)
     //                                   los3d: line of sight between floors (Los3D): the game's walk, same-floor parity on a
     //                                   random layout, sealed rooms and doors, the plan's sheet cases and the user's case
     //                                   as real ordered shots, facing at normal speed, AI, turrets, smoke, the "no line of
@@ -1439,6 +1443,11 @@ namespace ProjectZ.Dev
                 StepDirectMiss(map);
                 return;
             }
+            if (stage.StartsWith("wm_"))
+            {
+                StepWildMiss(map);
+                return;
+            }
             if (stage.StartsWith("i_"))
             {
                 StepBulletPitch(map);
@@ -1669,7 +1678,7 @@ namespace ProjectZ.Dev
 
                 // ---- main / gen
                 case "gencheck":
-                    if (!((mode == "locustjump" || mode == "powerfloors1" || mode == "stairapi" || mode == "floorplan" || mode == "smartcon" || mode == "warmupaim" || mode == "animalarea") && FloorsOverride == 1))   // (locustjump, powerfloors1, stairapi, floorplan, smartcon, warmupaim, animalarea without floors: no annex to check)
+                    if (!((mode == "locustjump" || mode == "powerfloors1" || mode == "stairapi" || mode == "floorplan" || mode == "smartcon" || mode == "warmupaim" || mode == "animalarea" || mode == "wildmiss") && FloorsOverride == 1))   // (locustjump, powerfloors1, stairapi, floorplan, smartcon, warmupaim, animalarea, wildmiss without floors: no annex to check)
                     {
                         GenCheck(map, "after generation");
                         FogLidCheck("after generation");
@@ -2031,6 +2040,10 @@ namespace ProjectZ.Dev
                     else if (mode == "directmiss")
                     {
                         stage = "dm_setup";
+                    }
+                    else if (mode == "wildmiss")
+                    {
+                        stage = "wm_setup";
                     }
                     else if (mode == "bulletpitch")
                     {

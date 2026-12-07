@@ -42,6 +42,10 @@ namespace ProjectZ.Dev
 
         private static IntVec3 Up(IntVec3 g, Map map) => ProjectZ.CellOnFloor(g, 1, map);
 
+        // The flags a waiting or drafted pawn's auto-attack picks its target with: a target it can see and shoot from where it
+        // stands. Copied from vanilla JobDriver_Wait.CheckForAutoAttack (1.7; inline there, nothing to ask; test code only).
+        private const TargetScanFlags AutoAttackFlags = TargetScanFlags.NeedLOSToAll | TargetScanFlags.NeedThreat | TargetScanFlags.NeedAutoTargetable;
+
         private static bool StepM1c(Map map)
         {
             switch (stage)
@@ -127,8 +131,16 @@ namespace ProjectZ.Dev
             return GenSpawn.Spawn(t, c, map, rot);
         }
 
+        // Every fixture's way to put a pawn somewhere (the one place). A cell off the map is a fixture error: the game would
+        // destroy the pawn ("out of bounds") and a later step would fail with an unrelated null reference. It fails the mode
+        // here instead, naming the pawn and the cell (TestRunner.Update reports the exception as a FAIL line).
         private static void Teleport(Pawn p, IntVec3 c)
         {
+            Map map = p.MapHeld ?? Find.CurrentMap;
+            if (!c.IsValid || map == null || !c.InBounds(map))
+            {
+                throw new InvalidOperationException($"test fixture: Teleport {p} to {c}: not a cell on the map ({map?.Size})");
+            }
             p.jobs?.StopAll();
             p.pather?.StopDead();
             p.Position = c;
@@ -447,8 +459,11 @@ namespace ProjectZ.Dev
             bool insideCentre = CanHit(raiderInside, shooter);
             Teleport(shooter, edgeCell);
             bool insideEdge = CanHit(raiderInside, shooter);
-            Pawn ipick = AttackTargetFinder.BestShootTargetFromCurrentPosition(raiderInside, TargetScanFlags.NeedThreat | TargetScanFlags.NeedAutoTargetable)?.Thing as Pawn;
-            Result("pawn in the room below can't target the colonist upstairs", !insideCentre && !insideEdge && ipick != shooter, $"{raiderInside} at {raiderInside.Position}: centre {insideCentre}, edge {insideEdge}, picked {ipick}");
+            // (the pick the pawn makes to shoot from where it stands: the game's own auto-attack asks with sight flags; without
+            // them the finder falls back to the nearest target, one to walk to, which here may be the colonist overhead)
+            Pawn ipick = AttackTargetFinder.BestShootTargetFromCurrentPosition(raiderInside, AutoAttackFlags)?.Thing as Pawn;
+            Pawn ipickNear = AttackTargetFinder.BestShootTargetFromCurrentPosition(raiderInside, TargetScanFlags.NeedThreat | TargetScanFlags.NeedAutoTargetable)?.Thing as Pawn;
+            Result("pawn in the room below can't target the colonist upstairs", !insideCentre && !insideEdge && ipick != shooter, $"{raiderInside} at {raiderInside.Position}: centre {insideCentre}, edge {insideEdge}, picked to shoot {ipick?.ToString() ?? "none"} (nearest without sight flags {ipickNear?.ToString() ?? "none"})");
             stage = "c_fight";
         }
 

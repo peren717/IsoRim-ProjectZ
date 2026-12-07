@@ -267,18 +267,43 @@ namespace ProjectZ.Dev
                 {
                     continue;
                 }
-                IntVec3 c = R2ParkCell(map, i++);
-                if (c.IsValid)
-                {
-                    Teleport(p, c);
-                }
+                Teleport(p, R2ParkCell(map, i++));
                 Draft(p, true);
             }
         }
 
+        // The i-th park spot of the fixtures (R2Park, R2Clear, R2Unhide; Atrium, BillRadius, MechRange, SmartCon): the one
+        // place for it. Far from every fixture (they sit around the map's middle): a row of spots from a corner of the
+        // ground's rows, each the nearest cell (the game's radial order) that is standable, dry, on the ground's rows and
+        // outside the fixture's cleared area. The four corners are tried in a fixed order, so the park does not hang on
+        // what one corner of the generated map holds (seed 7's map since game 1.7.5028 has deep ocean in the south-west
+        // one). No such cell near any corner fails the mode with a clear message.
+        private const int ParkCornerInset = 8;       // a corner spot's cells in from both map edges
+        private const int ParkSpacing = 2;           // cells between two spots of the row
+        private const float ParkSearchRadius = 20f;  // how far from its spot a park cell may be
+
         private static IntVec3 R2ParkCell(Map map, int i)
         {
-            return CellFinder.StandableCellNear(new IntVec3(8 + 2 * i, 0, 8), map, 6f);
+            int w = map.Size.x, gz = ProjectZ.GroundZ(map);
+            int dx = ParkCornerInset + ParkSpacing * i;
+            IntVec3[] spots =
+            {
+                new IntVec3(dx, 0, ParkCornerInset),
+                new IntVec3(w - 1 - dx, 0, ParkCornerInset),
+                new IntVec3(dx, 0, gz - 1 - ParkCornerInset),
+                new IntVec3(w - 1 - dx, 0, gz - 1 - ParkCornerInset),
+            };
+            CellRect fixture = r2Area.Area > 0 ? r2Area.ExpandedBy(R2ClearMargin) : CellRect.Empty;
+            foreach (IntVec3 spot in spots)
+            {
+                IntVec3 c = CellFinder.StandableCellNear(spot, map, ParkSearchRadius,
+                    x => x.InBounds(map) && !ProjectZ.IsAnnex(x, map) && !x.GetTerrain(map).IsWater && !fixture.Contains(x));
+                if (c.IsValid)
+                {
+                    return c;
+                }
+            }
+            throw new InvalidOperationException($"test fixture: no park cell {i}: nothing standable and dry within {ParkSearchRadius} of the ground's corner spots {string.Join(", ", spots)}");
         }
 
         // Raid fixtures: the colonists not in the fixture leave the map for the check (else the raiders go for them), and
@@ -322,6 +347,9 @@ namespace ProjectZ.Dev
             }
         }
 
+        // The margin round r2Area that R2Clear wipes too (cells).
+        private const int R2ClearMargin = 3;
+
         // Wipe the area (and a margin) on every level: things gone, plain soil on the ground, open air above, no roofs,
         // no fog. Fixture pawns are moved out first.
         private static void R2Clear(Map map)
@@ -338,12 +366,9 @@ namespace ProjectZ.Dev
                 r2Q = Colonists(map).FirstOrDefault(p => p != r2P && !p.Downed);
             }
             // (nothing from outside the fixtures: wild animals that wandered in, a threat a quest brought)
-            foreach (Pawn o in map.mapPawns.AllPawnsSpawned.Where(p => p.Faction != Faction.OfPlayer).ToList())
-            {
-                o.Destroy();
-            }
+            ClearStrayPawns(map);
             map.roofCollapseBuffer.Clear();
-            CellRect big = r2Area.ExpandedBy(3).ClipInsideMap(map);
+            CellRect big = r2Area.ExpandedBy(R2ClearMargin).ClipInsideMap(map);
             foreach (Pawn p in map.mapPawns.AllPawnsSpawned.ToList())
             {
                 IntVec3 g = Levels.Ground(p.Position, map);
